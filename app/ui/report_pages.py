@@ -6,14 +6,14 @@ import os
 from PyQt5.QtCore import QDate, QMarginsF, Qt
 from PyQt5.QtGui import QPageLayout, QPageSize, QTextDocument
 from PyQt5.QtPrintSupport import QPrinter
-from PyQt5.QtWidgets import (QButtonGroup, QDateEdit, QFileDialog, QHBoxLayout, QPushButton,
+from PyQt5.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QPushButton,
                              QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import services as S
 from ..db import DbError
 from . import theme as T
 from .base import Page
-from .widgets import (BarChart, Card, HBar, StarRating, StatCard, button, clear_layout, label, make_table,
+from .widgets import (BarChart, CalendarDateField, Card, HBar, StarRating, StatCard, button, clear_layout, label, make_table,
                       money, plural, qty_fmt, show_error, table_item, toast)
 
 TABS = [("revenue", "Выручка"), ("popular", "Популярные позиции"),
@@ -24,15 +24,15 @@ class ReportsPage(Page):
     title = "Отчёты"
     subtitle = "Аналитика за выбранный период"
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
-        self.d_from = QDateEdit(QDate.currentDate().addDays(-29))
-        self.d_to = QDateEdit(QDate.currentDate())
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
+        today = QDate.currentDate()
+        self.d_from = CalendarDateField(today.addDays(-29))
+        self.d_to = CalendarDateField(today)
+        self._sync_date_limits()
         for d in (self.d_from, self.d_to):
-            d.setCalendarPopup(True)
-            d.setDisplayFormat("dd.MM.yyyy")
-            d.setFixedWidth(130)
-            d.dateChanged.connect(lambda _: self.refresh())
+            d.setFixedWidth(140)
+            d.dateChanged.connect(self._period_changed)
         self.header.add(label("с", "muted"))
         self.header.add(self.d_from)
         self.header.add(label("по", "muted"))
@@ -69,34 +69,52 @@ class ReportsPage(Page):
         self.root.addWidget(self.stack, 1)
         self.data = {}
 
+    def _sync_date_limits(self):
+        # Начальная дата не позже конечной, конечная не позже сегодня.
+        self.d_to.setMaximumDate(QDate.currentDate())
+        self.d_from.setMaximumDate(self.d_to.date())
+        self.d_to.setMinimumDate(self.d_from.date())
+
+    def _period_changed(self, _date):
+        self._sync_date_limits()
+        self.refresh()
+
     def quick(self, days):
-        self.d_to.blockSignals(True)
-        self.d_to.setDate(QDate.currentDate())
-        self.d_to.blockSignals(False)
-        self.d_from.setDate(QDate.currentDate().addDays(-(days - 1)))
+        # Сначала расширяем допустимый диапазон до сегодняшнего дня.
+        # Иначе прежняя конечная дата может помешать выбрать новый период.
+        today = QDate.currentDate()
+        for field in (self.d_from, self.d_to):
+            field.blockSignals(True)
+        try:
+            self.d_to.setMaximumDate(today)
+            self.d_to.setDate(today)
+            self.d_from.setMaximumDate(today)
+            self.d_from.setDate(today.addDays(-(days - 1)))
+            self._sync_date_limits()
+        finally:
+            for field in (self.d_from, self.d_to):
+                field.blockSignals(False)
         self.refresh()
 
     def period(self):
-        d1 = self.d_from.date().toPyDate()
-        d2 = self.d_to.date().toPyDate()
-        if d1 > d2:
-            d1, d2 = d2, d1
-        return d1, d2
+        return self.d_from.date().toPyDate(), self.d_to.date().toPyDate()
 
     def refresh(self, silent=False):
         d1, d2 = self.period()
         try:
-            self.data = {"revenue": S.report_revenue(self.db, d1, d2),
+            data = {"revenue": S.report_revenue(self.db, d1, d2),
                          "popular": S.report_popular(self.db, d1, d2),
                          "stock": S.report_consumption(self.db, d1, d2),
                          "reviews": S.report_reviews(self.db, d1, d2)}
         except DbError as e:
             show_error(self, str(e))
             return
-        self._revenue()
-        self._popular()
-        self._stock()
-        self._reviews()
+        previous = self.data
+        self.data = data
+        for key, render in (("revenue", self._revenue), ("popular", self._popular),
+                            ("stock", self._stock), ("reviews", self._reviews)):
+            if key not in previous or previous[key] != data[key]:
+                render()
 
     # ------------------------------------------------------------ вкладки
     def _revenue(self):
@@ -177,9 +195,8 @@ class ReportsPage(Page):
                                                                                  "продуктов")), "muted")
         lay.addWidget(info)
         tcard = Card(shadow=False, margins=(6, 12, 6, 6))
-        t = make_table(["Продукт", "Израсходовано", "Остаток", "Мин. остаток", "Хватит примерно на"],
+        t = make_table(["Продукт", "Израсходовано", "Остаток", "Мин. остаток"],
                        stretch=0, row_height=40)
-        days = (self.period()[1] - self.period()[0]).days + 1
         t.setRowCount(len(rows))
         for i, r in enumerate(rows):
             t.setItem(i, 0, table_item(r["product"], bold=True))
@@ -187,14 +204,6 @@ class ReportsPage(Page):
             t.setItem(i, 2, table_item("{} {}".format(qty_fmt(r["stock"]), r["unit"]), bold=True,
                                        color=T.DANGER if r["stock"] <= r["min_stock"] else T.TEXT))
             t.setItem(i, 3, table_item("{} {}".format(qty_fmt(r["min_stock"]), r["unit"]), color=T.MUTED))
-            per_day = float(r["used"]) / days if days else 0
-            if per_day > 0:
-                left = float(r["stock"]) / per_day
-                txt = "{:.0f} {}".format(left, plural(int(left), "день", "дня", "дней"))
-                color = T.DANGER if left < 3 else (T.WARNING if left < 7 else T.SUCCESS)
-            else:
-                txt, color = "—", T.MUTED
-            t.setItem(i, 4, table_item(txt, color=color, bold=per_day > 0))
         tcard.lay.addWidget(t)
         lay.addWidget(tcard, 1)
 

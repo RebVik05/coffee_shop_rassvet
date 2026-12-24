@@ -1,15 +1,15 @@
 """Переиспользуемые элементы интерфейса."""
 from decimal import Decimal
 
-from PyQt5.QtCore import (QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt,
+from PyQt5.QtCore import (QDate, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt,
                           QTimer, pyqtSignal)
 from PyQt5.QtGui import (QBrush, QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath,
                          QPen)
-from PyQt5.QtWidgets import (QAbstractItemView, QDialog, QFormLayout, QFrame,
+from PyQt5.QtWidgets import (QAbstractItemView, QCalendarWidget, QDialog, QFormLayout, QFrame,
                              QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QGridLayout,
-                             QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QProgressBar,
+                             QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QProgressBar,
                              QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QToolTip,
-                             QVBoxLayout, QWidget)
+                             QVBoxLayout, QWidget, QWidgetAction)
 
 from . import theme as T
 
@@ -179,10 +179,13 @@ class PageHeader(QWidget):
         box.setSpacing(2)
         self.title = label(title, "pageTitle")
         box.addWidget(self.title)
-        self.subtitle = label(subtitle, "pageSubtitle")
-        self.subtitle.setVisible(bool(subtitle))
+        # Дочерний виджет с самого начала: setVisible(True) без родителя
+        # открывает отдельное окно на Windows.
+        self.subtitle = QLabel(subtitle, self)
+        self.subtitle.setObjectName("pageSubtitle")
         box.addWidget(self.subtitle)
         lay.addLayout(box)
+        self.subtitle.setVisible(bool(subtitle))
         lay.addStretch(1)
         self.right = QHBoxLayout()
         self.right.setSpacing(8)
@@ -696,8 +699,90 @@ class FormDialog(QDialog):
         self.accept()
 
 
+class CalendarDateField(QPushButton):
+    """Дата выбирается только в календаре; вся кнопка открывает календарь."""
+
+    dateChanged = pyqtSignal(QDate)
+
+    def __init__(self, date, parent=None):
+        super().__init__(parent)
+        self.setObjectName("calendarDateField")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setStyleSheet(
+            "QPushButton#calendarDateField {{ background: {bg}; border: 1px solid {border}; "
+            "border-radius: 10px; padding: 8px 26px 8px 12px; text-align: left; font-size: 10pt; font-weight: 400; }}"
+            "QPushButton#calendarDateField::menu-indicator {{ subcontrol-origin: padding; "
+            "subcontrol-position: center right; right: 8px; }}"
+            "QPushButton#calendarDateField:hover, QPushButton#calendarDateField:focus "
+            "{{ border-color: {accent}; }}".format(bg=T.SURFACE, border=T.BORDER, accent=T.ACCENT))
+        self._date = QDate(date)
+        self._menu = QMenu(self)
+        self._calendar = QCalendarWidget(self._menu)
+        self._calendar.setDateEditEnabled(False)
+        action = QWidgetAction(self._menu)
+        action.setDefaultWidget(self._calendar)
+        self._menu.addAction(action)
+        self.setMenu(self._menu)
+        self._menu.aboutToShow.connect(self._sync_calendar)
+        self._calendar.clicked.connect(self._choose_date)
+        self._calendar.activated.connect(self._choose_date)
+        self._sync_calendar()
+        self.setText(self._date.toString("dd.MM.yyyy"))
+
+    def date(self):
+        return QDate(self._date)
+
+    def _date_allowed(self, date):
+        return (date.isValid() and
+                self._calendar.minimumDate() <= date <= self._calendar.maximumDate())
+
+    def setDate(self, date):
+        if self._date_allowed(date) and date != self._date:
+            self._date = QDate(date)
+            self.setText(self._date.toString("dd.MM.yyyy"))
+            self._sync_calendar()
+            self.dateChanged.emit(QDate(self._date))
+
+    def setMinimumDate(self, date):
+        self._calendar.setMinimumDate(date)
+        if self._date < self._calendar.minimumDate():
+            self.setDate(self._calendar.minimumDate())
+
+    def setMaximumDate(self, date):
+        self._calendar.setMaximumDate(date)
+        if self._date > self._calendar.maximumDate():
+            self.setDate(self._calendar.maximumDate())
+
+    def _sync_calendar(self):
+        self._calendar.setSelectedDate(self._date)
+        self._calendar.setCurrentPage(self._date.year(), self._date.month())
+
+    def _choose_date(self, date):
+        if not self._date_allowed(date):
+            return
+        self._menu.close()
+        self.setDate(date)
+
+
+class ContentTable(QTableWidget):
+    """Таблица с растягиваемой колонкой, не сжимающей вложенные виджеты."""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_stretch_column()
+
+    def fit_stretch_column(self):
+        info = getattr(self, "_widget_stretch", None)
+        if info is None:
+            return
+        column, minimum = info
+        used = sum(self.columnWidth(i) for i in range(self.columnCount()) if i != column)
+        self.setColumnWidth(column, max(minimum, self.viewport().width() - used))
+
+
 def make_table(headers, stretch=0, row_height=46):
-    t = QTableWidget(0, len(headers))
+    t = ContentTable(0, len(headers))
+    t._stretch_column = stretch
     t.setHorizontalHeaderLabels([h.upper() for h in headers])
     t.verticalHeader().setVisible(False)
     t.verticalHeader().setDefaultSectionSize(row_height)
@@ -717,36 +802,36 @@ def make_table(headers, stretch=0, row_height=46):
     return t
 
 
-def fit_widget_columns(table, extra=28):  # 20 px — отступы ячейки (QSS padding 0 10px)
-    """Подгоняет колонки сразу и ещё раз после отрисовки (когда применены шрифты и стили)."""
-    _fit_columns(table, extra)
-    QTimer.singleShot(0, lambda: is_alive(table) and _fit_columns(table, extra))
-
-
-def _fit_columns(table, extra=28):
-    """Подгоняет ширину колонок с виджетами (бейджи, кнопки) под их содержимое.
-
-    Режим ResizeToContents учитывает только текст ячеек и не видит виджеты в них,
-    из-за этого бейджи «В продаже», «Активен» и т.п. обрезались.
-    """
+def fit_widget_columns(table, extra=28):
+    """Учитывает размер реальных виджетов и отступы их собственных layout."""
     hh = table.horizontalHeader()
     for c in range(table.columnCount()):
         widths = []
         for r in range(table.rowCount()):
             w = table.cellWidget(r, c)
-            if w is not None:
-                # стили (отступы и жирный шрифт бейджей) применяются только при «полировке»
-                for child in [w] + w.findChildren(QWidget):
-                    child.ensurePolished()
-                if w.layout() is not None:
-                    w.layout().invalidate()
-                    w.layout().activate()
-                widths.append(w.sizeHint().width())
-        if not widths or hh.sectionResizeMode(c) == QHeaderView.Stretch:
+            if w is None:
+                continue
+            for child in w.findChildren(QWidget):
+                child.ensurePolished()
+            w.ensurePolished()
+            if w.layout() is not None:
+                w.layout().invalidate()
+                w.layout().activate()
+            widths.append(max(w.sizeHint().width(), w.minimumSizeHint().width(), w.minimumWidth()))
+        if not widths:
             continue
         need = max(max(widths) + extra, hh.sectionSizeHint(c), table.sizeHintForColumn(c))
+        if c == getattr(table, "_stretch_column", None):
+            # Сначала измеряем и фиксируем остальные колонки, затем рассчитываем
+            # доступную ширину для первой (она продолжает реагировать на размер окна).
+            table._widget_stretch = (c, need)
+        else:
+            hh.setSectionResizeMode(c, QHeaderView.Fixed)
+            table.setColumnWidth(c, need)
+    if getattr(table, "_widget_stretch", None) is not None:
+        c, _ = table._widget_stretch
         hh.setSectionResizeMode(c, QHeaderView.Fixed)
-        table.setColumnWidth(c, need)
+        table.fit_stretch_column()
 
 
 def table_item(text, data=None, align=None, color=None, bold=False):
