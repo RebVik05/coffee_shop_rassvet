@@ -245,8 +245,8 @@ class MenuPage(Page):
     title = "Меню"
     auto_refresh_ms = 30000
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         first = user.get("first_name") or user["full_name"]
         self.header.set_subtitle("Добрый день, {}! Что будем пить сегодня?".format(first))
         self.search = self.header.add(search_box("Найти напиток или десерт…", 280))
@@ -286,7 +286,7 @@ class MenuPage(Page):
             if not silent:
                 show_error(self, str(e))
             return
-        sig = [(i["id"], i["portions_left"], i["price"], i["rating"], i["name"], i["category"]) for i in items]
+        sig = items  # учитываем также изменение описания, иконки и других полей
         if sig == getattr(self, "_sig", None):
             return                       # ничего не изменилось — меню не трогаем
         cats_changed = [i["category"] for i in items] != [i["category"] for i in self.items]
@@ -486,8 +486,8 @@ class MyOrdersPage(Page):
     subtitle = "Статусы обновляются автоматически"
     auto_refresh_ms = 7000
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         self.filter = "all"
         chips = QHBoxLayout()
         self.group = QButtonGroup(self)
@@ -589,8 +589,8 @@ class ReviewsFeedPage(Page):
     title = "Отзывы гостей"
     subtitle = "Что говорят о нас посетители"
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         body = QHBoxLayout()
         body.setSpacing(22)
         w, self.list = self.vbox_widget(12)
@@ -606,6 +606,8 @@ class ReviewsFeedPage(Page):
         except DbError as e:
             if not silent:
                 show_error(self, str(e))
+            return
+        if reviews == getattr(self, "_last_reviews", None):
             return
         clear_layout(self.list)
         if not reviews:
@@ -628,3 +630,4 @@ class ReviewsFeedPage(Page):
         for star in range(5, 0, -1):
             n = sum(1 for r in reviews if r["rating"] == star)
             self.summary.lay.addWidget(HBar("{} ★".format(star), n, cnt or 1, str(n), "#F2B33D", 40))
+        self._last_reviews = reviews

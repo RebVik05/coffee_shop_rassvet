@@ -7,7 +7,7 @@ from ..db import DbError
 from . import theme as T
 from .base import Page
 from .widgets import (Badge, Card, SaleToggle, StatCard, add_shadow, button, clear_layout, confirm,
-                      icon, label, make_table, money, search_box, show_error, table_item)
+                      fit_widget_columns, icon, label, make_table, money, search_box, show_error, table_item)
 
 
 def age_text(sec):
@@ -125,8 +125,8 @@ class QueuePage(Page):
     subtitle = "Новые заказы появляются автоматически"
     auto_refresh_ms = 5000
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         self.header.add(button("Обновить", None, "fa5s.sync-alt", slot=lambda: self.refresh(force=True)))
         stats = QHBoxLayout()
         stats.setSpacing(16)
@@ -183,8 +183,8 @@ class StopListPage(Page):
     subtitle = "Нажмите на переключатель, чтобы поставить позицию в стоп-лист или вернуть в продажу"
     auto_refresh_ms = 30000
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         self.search = self.header.add(search_box("Поиск позиции…"))
         self.search.textChanged.connect(lambda _: self.render())
         card = Card(shadow=False, margins=(6, 6, 6, 6))
@@ -205,12 +205,11 @@ class StopListPage(Page):
             if not silent:
                 show_error(self, str(e))
             return
-        sig = [(i["id"], i["is_available"], i["portions_left"], i["price"], i["name"]) for i in items]
-        if silent and sig == self._sig:
+        if items == self._sig:
             return
-        self._sig = sig
         self.items = items
         self.render()
+        self._sig = items
 
     def render(self):
         text = self.search.text().strip().lower()
@@ -233,6 +232,7 @@ class StopListPage(Page):
             bl.addWidget(sw)
             bl.addStretch(1)
             self.table.setCellWidget(r, 4, box)
+        fit_widget_columns(self.table)
 
     def toggle(self, item, value):
         if self.run(S.set_item_available, self.db, item["id"], value,

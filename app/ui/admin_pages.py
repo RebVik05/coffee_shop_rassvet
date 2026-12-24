@@ -13,7 +13,7 @@ from . import theme as T
 from .base import Page
 from .client_pages import ReviewCard
 from .widgets import (Avatar, Badge, BarChart, Card, EmptyState, FormDialog, HBar, StatCard, button,
-                      clear_layout, confirm, icon, icon_button, label, make_table, money, plural, qty_fmt,
+                      clear_layout, confirm, fit_widget_columns, icon, icon_button, label, make_table, money, plural, qty_fmt,
                       search_box, show_error, table_item, toast)
 
 CATEGORY_ICONS = [("fa5s.coffee", "Кофе"), ("fa5s.mug-hot", "Кружка"), ("fa5s.glass-martini-alt", "Коктейль"),
@@ -48,8 +48,8 @@ class DashboardPage(Page):
     title = "Обзор"
     auto_refresh_ms = 30000
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         self.header.set_subtitle(dt.date.today().strftime("Сводка на %d.%m.%Y"))
         self.header.add(button("Обновить", None, "fa5s.sync-alt", slot=self.refresh))
         kpis = QHBoxLayout()
@@ -96,6 +96,9 @@ class DashboardPage(Page):
         except DbError as e:
             if not silent:
                 show_error(self, str(e))
+            return
+        data = (k, rev, top, reviews)
+        if data == getattr(self, "_last_data", None):
             return
         diff = (float(k["rev7"]) - float(k["rev_prev"])) / float(k["rev_prev"]) * 100 if k["rev_prev"] else 0
         self.k_rev.set(money(k["rev7"]), "{}{:.1f}% к прошлой неделе".format("+" if diff >= 0 else "", diff),
@@ -151,6 +154,7 @@ class DashboardPage(Page):
             row.addWidget(t, 1)
             self.rev_card.lay.addLayout(row)
         self.rev_card.lay.addStretch(1)
+        self._last_data = data
 
 
 # ================================================================ меню и рецепты
@@ -195,6 +199,7 @@ class CategoriesDialog(FormDialog):
             self.table.setCellWidget(r, 2, actions_cell(
                 icon_button("fa5s.pen", "Переименовать", lambda _, c=c: self.rename(c)),
                 icon_button("fa5s.trash-alt", "Удалить", lambda _, c=c: self.delete(c), T.DANGER)))
+        fit_widget_columns(self.table)
 
     def add(self):
         try:
@@ -306,6 +311,7 @@ class MenuItemDialog(FormDialog):
             self.recipe_table.setItem(i, 1, table_item("{} {}".format(qty_fmt(q), unit)))
             self.recipe_table.setCellWidget(i, 2, actions_cell(
                 icon_button("fa5s.times", "Убрать", lambda _, i=i: self.remove_ingredient(i), T.DANGER)))
+        fit_widget_columns(self.recipe_table)
 
     def add_ingredient(self):
         pid = self.prod_box.currentData()
@@ -347,8 +353,8 @@ class MenuAdminPage(Page):
     title = "Меню и рецепты"
     subtitle = "Позиции меню, цены и технологические карты"
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         self.search = self.header.add(search_box("Поиск позиции…"))
         self.search.textChanged.connect(lambda _: self.render())
         self.header.add(button("Категории", None, "fa5s.tags", slot=self.edit_categories))
@@ -367,13 +373,17 @@ class MenuAdminPage(Page):
 
     def refresh(self, silent=False):
         try:
-            self.items = S.list_menu(self.db)
-            self.recipes = {r["menu_item_id"]: r["cnt"] for r in self.db.query(
+            items = S.list_menu(self.db)
+            recipes = {r["menu_item_id"]: r["cnt"] for r in self.db.query(
                 "SELECT menu_item_id, COUNT(*) AS cnt FROM recipes GROUP BY menu_item_id")}
         except DbError as e:
             show_error(self, str(e))
             return
+        if (items, recipes) == getattr(self, "_last_data", None):
+            return
+        self.items, self.recipes = items, recipes
         self.render()
+        self._last_data = (items, recipes)
 
     def render(self):
         text = self.search.text().strip().lower()
@@ -401,6 +411,7 @@ class MenuAdminPage(Page):
                             "Снять с продажи" if it["is_available"] else "Вернуть в продажу",
                             lambda _, i=it: self.toggle(i)),
                 icon_button("fa5s.trash-alt", "Удалить", lambda _, i=it: self.delete(i), T.DANGER)))
+        fit_widget_columns(self.table)
 
     def edit(self, item):
         try:
@@ -483,8 +494,8 @@ class ProductsPage(Page):
     title = "Склад"
     subtitle = "Остатки продуктов; списание по заказам происходит автоматически при выдаче"
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         self.search = self.header.add(search_box("Поиск продукта…"))
         self.search.textChanged.connect(lambda _: self.refresh())
         self.header.add(button("Добавить продукт", "primary", "fa5s.plus", slot=self.add))
@@ -499,6 +510,8 @@ class ProductsPage(Page):
             rows = S.list_products(self.db, self.search.text().strip())
         except DbError as e:
             show_error(self, str(e))
+            return
+        if rows == getattr(self, "_last_rows", None):
             return
         self.table.setRowCount(len(rows))
         for r, p in enumerate(rows):
@@ -531,6 +544,8 @@ class ProductsPage(Page):
                 icon_button("fa5s.exchange-alt", "Приход / списание", lambda _, p=p: self.adjust(p), T.ACCENT),
                 icon_button("fa5s.pen", "Изменить", lambda _, p=p: self.edit(p)),
                 icon_button("fa5s.trash-alt", "Удалить", lambda _, p=p: self.delete(p), T.DANGER)))
+        fit_widget_columns(self.table)
+        self._last_rows = rows
 
     def add(self):
         dlg = ProductDialog(self)
@@ -566,8 +581,8 @@ class ReviewsAdminPage(Page):
     title = "Отзывы"
     subtitle = "Модерация отзывов: опубликованные видят все гости"
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         self.mode = "new"
         chips = QHBoxLayout()
         self.group = QButtonGroup(self)
@@ -598,6 +613,8 @@ class ReviewsAdminPage(Page):
         except DbError as e:
             show_error(self, str(e))
             return
+        if (self.mode, rows, summ) == getattr(self, "_last_data", None):
+            return
         self.summary.setText("Средняя оценка опубликованных: {} ★ · {} {}".format(
             str(summ["avg"]).replace(".", ","), summ["cnt"], plural(summ["cnt"], "отзыв", "отзыва", "отзывов")))
         clear_layout(self.list)
@@ -617,6 +634,7 @@ class ReviewsAdminPage(Page):
             act.addWidget(button("", "danger", "fa5s.trash-alt", tooltip="Удалить", slot=lambda _, r=r: self.delete(r)))
             self.list.addWidget(ReviewCard(r, act))
         self.list.addStretch(1)
+        self._last_data = (self.mode, rows, summ)
 
     def publish(self, r, value):
         if self.run(S.set_review_published, self.db, r["id"], value,
@@ -668,8 +686,8 @@ class UsersPage(Page):
     title = "Пользователи"
     subtitle = "Клиенты, кассиры и администраторы"
 
-    def __init__(self, db, user):
-        super().__init__(db, user)
+    def __init__(self, db, user, parent=None):
+        super().__init__(db, user, parent)
         self.role_filter = None
         self.search = self.header.add(search_box("Имя или логин…"))
         self.search.textChanged.connect(lambda _: self.refresh())
@@ -705,6 +723,8 @@ class UsersPage(Page):
             return
         if self.role_filter:
             rows = [r for r in rows if r["role"] == self.role_filter]
+        if rows == getattr(self, "_last_rows", None):
+            return
         role_colors = {"admin": (T.ACCENT, T.ACCENT_SOFT), "cashier": (T.INFO, T.INFO_SOFT),
                        "client": (T.MUTED, "#EFE9E3")}
         self.table.setRowCount(len(rows))
@@ -730,6 +750,8 @@ class UsersPage(Page):
             self.table.setCellWidget(r, 7, actions_cell(
                 icon_button("fa5s.pen", "Изменить", lambda _, u=u: self.edit(u)),
                 icon_button("fa5s.trash-alt", "Удалить", lambda _, u=u: self.delete(u), T.DANGER)))
+        fit_widget_columns(self.table)
+        self._last_rows = rows
 
     def edit(self, u):
         dlg = UserDialog(self, u)

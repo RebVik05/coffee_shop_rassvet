@@ -134,7 +134,7 @@ class MainWindow(QWidget):
         key = (module, cls)
         if key not in self.pages:
             mod = __import__("app.ui." + module, fromlist=[cls])
-            page = getattr(mod, cls)(self.db, self.user)
+            page = getattr(mod, cls)(self.db, self.user, parent=self.stack)
             self.pages[key] = page
             self.stack.addWidget(page)
         page = self.pages[key]
