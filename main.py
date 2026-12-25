@@ -63,6 +63,7 @@ class Controller:
         self.db = None
         self.login = None
         self.main = None
+        self.main_geometry = None
 
     def start(self):
         cfg = load_config()
@@ -112,6 +113,8 @@ class Controller:
             show_error(self.login, str(e))
             return
         self.main.logout.connect(self.on_logout)
+        if self.main_geometry is not None:
+            self.main.restoreGeometry(self.main_geometry)
         self.main.show()
         self.login.hide()
 
@@ -119,6 +122,7 @@ class Controller:
         main, self.main = self.main, None
         self.login.show()
         if main is not None:
+            self.main_geometry = main.saveGeometry()
             main.close()
             main.deleteLater()
 

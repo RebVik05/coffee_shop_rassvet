@@ -699,66 +699,93 @@ class FormDialog(QDialog):
         self.accept()
 
 
-class CalendarDateField(QPushButton):
-    """Дата выбирается только в календаре; вся кнопка открывает календарь."""
+class CalendarDateField(QWidget):
+    """Поле даты: ручной ввод dd.MM.yyyy + кнопка с календарём."""
 
     dateChanged = pyqtSignal(QDate)
 
     def __init__(self, date, parent=None):
         super().__init__(parent)
-        self.setObjectName("calendarDateField")
-        self.setCursor(Qt.PointingHandCursor)
-        self.setStyleSheet(
-            "QPushButton#calendarDateField {{ background: {bg}; border: 1px solid {border}; "
-            "border-radius: 10px; padding: 8px 26px 8px 12px; text-align: left; font-size: 10pt; font-weight: 400; }}"
-            "QPushButton#calendarDateField::menu-indicator {{ subcontrol-origin: padding; "
-            "subcontrol-position: center right; right: 8px; }}"
-            "QPushButton#calendarDateField:hover, QPushButton#calendarDateField:focus "
-            "{{ border-color: {accent}; }}".format(bg=T.SURFACE, border=T.BORDER, accent=T.ACCENT))
         self._date = QDate(date)
+        self._min = QDate(2000, 1, 1)
+        self._max = QDate(9999, 12, 31)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+
+        self.edit = QLineEdit(self._date.toString("dd.MM.yyyy"))
+        self.edit.setObjectName("authInput")
+        self.edit.setFixedWidth(110)
+        self.edit.setAlignment(Qt.AlignCenter)
+        self.edit.setPlaceholderText("дд.мм.гггг")
+        self.edit.editingFinished.connect(self._parse_text)
+        lay.addWidget(self.edit)
+
+        self.btn = QPushButton()
+        self.btn.setObjectName("iconButton")
+        self.btn.setCursor(Qt.PointingHandCursor)
+        self.btn.setIcon(icon("fa5s.calendar-alt", T.MUTED))
+        self.btn.setIconSize(QSize(15, 15))
+        self.btn.setToolTip("Выбрать дату в календаре")
+        lay.addWidget(self.btn)
+
         self._menu = QMenu(self)
         self._calendar = QCalendarWidget(self._menu)
         self._calendar.setDateEditEnabled(False)
         action = QWidgetAction(self._menu)
         action.setDefaultWidget(self._calendar)
         self._menu.addAction(action)
-        self.setMenu(self._menu)
+        self.btn.setMenu(self._menu)
         self._menu.aboutToShow.connect(self._sync_calendar)
         self._calendar.clicked.connect(self._choose_date)
         self._calendar.activated.connect(self._choose_date)
         self._sync_calendar()
-        self.setText(self._date.toString("dd.MM.yyyy"))
 
+    # --- API, совместимый с прежним CalendarDateField
     def date(self):
         return QDate(self._date)
 
-    def _date_allowed(self, date):
-        return (date.isValid() and
-                self._calendar.minimumDate() <= date <= self._calendar.maximumDate())
+    def _allowed(self, d):
+        return d.isValid() and self._min <= d <= self._max
 
     def setDate(self, date):
-        if self._date_allowed(date) and date != self._date:
+        if self._allowed(date) and date != self._date:
             self._date = QDate(date)
-            self.setText(self._date.toString("dd.MM.yyyy"))
+            self.edit.setText(self._date.toString("dd.MM.yyyy"))
             self._sync_calendar()
             self.dateChanged.emit(QDate(self._date))
 
     def setMinimumDate(self, date):
-        self._calendar.setMinimumDate(date)
-        if self._date < self._calendar.minimumDate():
-            self.setDate(self._calendar.minimumDate())
+        self._min = QDate(date)
+        self._calendar.setMinimumDate(self._min)
+        if self._date < self._min:
+            self.setDate(self._min)
 
     def setMaximumDate(self, date):
-        self._calendar.setMaximumDate(date)
-        if self._date > self._calendar.maximumDate():
-            self.setDate(self._calendar.maximumDate())
+        self._max = QDate(date)
+        self._calendar.setMaximumDate(self._max)
+        if self._date > self._max:
+            self.setDate(self._max)
+
+    # --- внутреннее
+    def _parse_text(self):
+        text = self.edit.text().strip()
+        d = QDate.fromString(text, "dd.MM.yyyy")
+        if not d.isValid():
+            self.edit.setText(self._date.toString("dd.MM.yyyy"))
+            return
+        if not self._allowed(d):
+            self.edit.setText(self._date.toString("dd.MM.yyyy"))
+            return
+        self.setDate(d)
 
     def _sync_calendar(self):
         self._calendar.setSelectedDate(self._date)
         self._calendar.setCurrentPage(self._date.year(), self._date.month())
 
     def _choose_date(self, date):
-        if not self._date_allowed(date):
+        if not self._allowed(date):
             return
         self._menu.close()
         self.setDate(date)
